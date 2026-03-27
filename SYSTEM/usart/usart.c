@@ -59,9 +59,10 @@ int fputc(int ch, FILE *f)
 #endif 
 
 
-#if EN_USART1_RX   //如果使能了接收
+#if (EN_USART1_RX || EN_USART2_RX)   //如果使能了接收
 //串口1中断服务程序
 //注意,读取USARTx->SR能避免莫名其妙的错误   	
+#if EN_USART1_RX
 u8 USART_RX_BUF[USART_REC_LEN];     //接收缓冲,最大USART_REC_LEN个字节.
 //接收状态
 //bit15，	接收完成标志
@@ -71,11 +72,21 @@ u16 USART_RX_STA=0;       //接收状态标记
 
 u8 aRxBuffer[RXBUFFERSIZE];//HAL库使用的串口接收缓冲
 UART_HandleTypeDef UART1_Handler; //UART句柄
+#endif
+
+#if EN_USART2_RX
+u8 USART2_RX_BUF[USART2_REC_LEN];     //接收缓冲,最大USART2_REC_LEN个字节.
+u16 USART2_RX_STA=0;       //接收状态标记
+
+u8 bRxBuffer[RX2BUFFERSIZE];//HAL库使用的串口接收缓冲
+UART_HandleTypeDef UART2_Handler; //UART句柄
+#endif
   
 //初始化IO 串口1 
 //bound:波特率
 void uart_init(u32 bound)
 {	
+	#if EN_USART1_RX
 	//UART 初始化设置
 	UART1_Handler.Instance=USART1;					    //USART1
 	UART1_Handler.Init.BaudRate=bound;				    //波特率
@@ -87,7 +98,27 @@ void uart_init(u32 bound)
 	HAL_UART_Init(&UART1_Handler);					    //HAL_UART_Init()会使能UART1
 	
 	HAL_UART_Receive_IT(&UART1_Handler, (u8 *)aRxBuffer, RXBUFFERSIZE);//该函数会开启接收中断：标志位UART_IT_RXNE，并且设置接收缓冲以及接收缓冲接收最大数据量
+	#endif
   
+}
+
+//初始化IO 串口2
+//bound:波特率
+void uart2_init(u32 bound)
+{
+	#if EN_USART2_RX
+	//UART 初始化设置
+	UART2_Handler.Instance=USART2;                       //USART2
+	UART2_Handler.Init.BaudRate=bound;                   //波特率
+	UART2_Handler.Init.WordLength=UART_WORDLENGTH_8B;   //字长为8位数据格式
+	UART2_Handler.Init.StopBits=UART_STOPBITS_1;        //一个停止位
+	UART2_Handler.Init.Parity=UART_PARITY_NONE;         //无奇偶校验位
+	UART2_Handler.Init.HwFlowCtl=UART_HWCONTROL_NONE;   //无硬件流控
+	UART2_Handler.Init.Mode=UART_MODE_TX_RX;            //收发模式
+	HAL_UART_Init(&UART2_Handler);                      //HAL_UART_Init()会使能UART2
+
+	HAL_UART_Receive_IT(&UART2_Handler, (u8 *)bRxBuffer, RX2BUFFERSIZE);//开启接收中断
+	#endif
 }
 
 //UART底层初始化，时钟使能，引脚配置，中断配置
@@ -119,6 +150,26 @@ void HAL_UART_MspInit(UART_HandleTypeDef *huart)
 		HAL_NVIC_EnableIRQ(USART1_IRQn);				//使能USART1中断通道
 		HAL_NVIC_SetPriority(USART1_IRQn,3,3);			//抢占优先级3，子优先级3
 #endif	
+	} else if(huart->Instance==USART2)//如果是串口2，进行串口2 MSP初始化
+	{
+		__HAL_RCC_GPIOA_CLK_ENABLE();			//使能GPIOA时钟
+		__HAL_RCC_USART2_CLK_ENABLE();			//使能USART1时钟
+		__HAL_RCC_AFIO_CLK_ENABLE();
+	
+		GPIO_Initure.Pin=GPIO_PIN_2;			//PA2
+		GPIO_Initure.Mode=GPIO_MODE_AF_PP;		//复用推挽输出
+		GPIO_Initure.Pull=GPIO_PULLUP;			//上拉
+		GPIO_Initure.Speed=GPIO_SPEED_FREQ_HIGH;//高速
+		HAL_GPIO_Init(GPIOA,&GPIO_Initure);	   	//初始化PA2
+
+		GPIO_Initure.Pin=GPIO_PIN_3;			//PA3
+		GPIO_Initure.Mode=GPIO_MODE_AF_INPUT;	//模式要设置为复用输入模式！	
+		HAL_GPIO_Init(GPIOA,&GPIO_Initure);	   	//初始化PA3
+		
+#if EN_USART2_RX
+		HAL_NVIC_EnableIRQ(USART2_IRQn);				//使能USART2中断通道
+		HAL_NVIC_SetPriority(USART2_IRQn,3,3);			//抢占优先级3，子优先级3
+#endif	
 	}
 }
 
@@ -126,6 +177,7 @@ void HAL_UART_RxCpltCallback(UART_HandleTypeDef *huart)
 {
 	if(huart->Instance==USART1)//如果是串口1
 	{
+#if EN_USART1_RX
 		if((USART_RX_STA&0x8000)==0)//接收未完成
 		{
 			if(USART_RX_STA&0x4000)//接收到了0x0d
@@ -135,7 +187,7 @@ void HAL_UART_RxCpltCallback(UART_HandleTypeDef *huart)
 			}
 			else //还没收到0X0D
 			{	
-				if(aRxBuffer[0]==0x0d || aRxBuffer[0]=='.')USART_RX_STA|=0x4000;
+				if(aRxBuffer[0]==0x0d)USART_RX_STA|=0x4000;
 				else
 				{
 					USART_RX_BUF[USART_RX_STA&0X3FFF]=aRxBuffer[0] ;
@@ -144,7 +196,18 @@ void HAL_UART_RxCpltCallback(UART_HandleTypeDef *huart)
 				}		 
 			}
 		}
-
+		#endif
+	}
+	else if(huart->Instance==USART2)//如果是串口2
+	{
+		#if EN_USART2_RX
+		if((USART2_RX_STA&0x8000)==0)//接收未完成
+		{
+			USART2_RX_BUF[USART2_RX_STA&0X3FFF]=bRxBuffer[0] ;
+			USART2_RX_STA++;
+			if(USART2_RX_STA>(USART2_REC_LEN-1))USART2_RX_STA=0;//接收数据错误,重新开始接收
+		}
+		#endif
 	}
 }
  
@@ -176,6 +239,36 @@ void USART1_IRQHandler(void)
 	OSIntExit();  											 
 #endif
 } 
+
+#if EN_USART2_RX
+//串口2中断服务程序
+void USART2_IRQHandler(void)
+{
+	u32 timeout=0;
+#if SYSTEM_SUPPORT_OS
+	OSIntEnter();
+#endif
+
+	HAL_UART_IRQHandler(&UART2_Handler);    //调用HAL库中断处理公用函数
+
+	timeout=0;
+	while (HAL_UART_GetState(&UART2_Handler) != HAL_UART_STATE_READY)//等待就绪
+	{
+		timeout++; //超时处理
+		if(timeout>HAL_MAX_DELAY) break;
+	}
+
+	timeout=0;
+	while(HAL_UART_Receive_IT(&UART2_Handler, (u8 *)bRxBuffer, RX2BUFFERSIZE) != HAL_OK)//一次处理完成之后，重新开启中断并设置RxXferCount为1
+	{
+		timeout++; //超时处理
+		if(timeout>HAL_MAX_DELAY) break;
+	}
+#if SYSTEM_SUPPORT_OS
+	OSIntExit();
+#endif
+}
+#endif
 #endif	
 
 /*下面代码我们直接把中断控制逻辑写在中断服务函数内部。*/

@@ -27,6 +27,7 @@ add_executable(${PROJECT_NAME}
     ../SYSTEM/usart/usart.c
     ../HARDWARE/LED/led.c
     ../HARDWARE/KEY/key.c
+    # ../HARDWARE/fingerprint/fingerprint.c
 )
 
 # 添加自定义目标用于生成二进制文件 (使用 POST_BUILD)
@@ -51,6 +52,7 @@ target_include_directories(${PROJECT_NAME} PRIVATE
     ../HALLIB/STM32F1xx_HAL_Driver/Inc
     ../HARDWARE/LED
     ../HARDWARE/KEY
+    # ../HARDWARE/fingerprint
 )
 
 # 预处理器定义
